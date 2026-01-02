@@ -1,0 +1,14 @@
+*.md
+.git
+.gitignore
+.vscode
+.idea
+*.log
+*.json
+config.json
+logs/
+*.exe
+file-watcher
+.DS_Store
+Thumbs.db
+

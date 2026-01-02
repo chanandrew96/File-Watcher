@@ -1,0 +1,11 @@
+# GolangCI-Lint configuration to suppress build constraint warnings
+linters-settings:
+  typecheck:
+    # Skip type checking for packages with build constraints
+    skip-packages:
+      - github.com/go-gl/gl/...
+
+linters:
+  disable:
+    - typecheck  # Disable typecheck linter that causes build constraint errors
+
