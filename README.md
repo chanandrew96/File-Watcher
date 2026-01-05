@@ -45,6 +45,14 @@ A high-performance, low-resource cross-platform desktop application for monitori
 
 #### 從源代碼構建 / Build from Source
 
+**選項 1: 使用 GitHub Actions（推薦，無需本地 C 編譯器） / Option 1: Use GitHub Actions (Recommended, No Local C Compiler Needed)**
+
+1. 在 GitHub 上創建一個新的 Release
+2. GitHub Actions 會自動構建所有平台的可執行文件
+3. 構建完成後，從 Release 頁面下載
+
+**選項 2: 本地構建 / Option 2: Local Build**
+
 1. **克隆倉庫 / Clone Repository**:
 ```bash
 git clone <repository-url>
@@ -58,7 +66,7 @@ go mod download
 
 3. **構建應用程序 / Build Application**:
 
-**使用構建腳本（推薦） / Using Build Script (Recommended)**:
+**使用構建腳本（需要本地 C 編譯器） / Using Build Script (Requires Local C Compiler)**:
 
 ```powershell
 # Windows PowerShell

@@ -1,0 +1,256 @@
+name: Build and Release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build-windows:
+    name: Build Windows Application
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Verify Go version
+        run: go version
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Verify dependencies
+        run: go mod verify
+
+      - name: Build Windows application
+        env:
+          CGO_ENABLED: 1
+        run: |
+          Write-Host "Building Windows application..."
+          Write-Host "Go version: $(go version)"
+          Write-Host "CGO_ENABLED: $env:CGO_ENABLED"
+          
+          go build -ldflags="-H windowsgui -s -w" -o file-watcher.exe
+          
+          if (Test-Path file-watcher.exe) {
+            $fileInfo = Get-Item file-watcher.exe
+            $sizeMB = [math]::Round($fileInfo.Length / 1MB, 2)
+            Write-Host "✓ Build successful! File size: $sizeMB MB"
+          } else {
+            Write-Error "✗ Build failed: file-watcher.exe not found"
+            exit 1
+          }
+        shell: pwsh
+
+      - name: Get release version
+        id: get_version
+        run: |
+          $version = "${{ github.event.release.tag_name }}"
+          if ($version.StartsWith("v")) {
+            $version = $version.Substring(1)
+          }
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+        shell: pwsh
+
+      - name: Create Windows release archive
+        run: |
+          $version = "${{ steps.get_version.outputs.version }}"
+          $archiveName = "file-watcher-windows-amd64-v$version.zip"
+          
+          # Create archive with exe
+          Compress-Archive -Path file-watcher.exe -DestinationPath $archiveName -Force
+          
+          if (Test-Path $archiveName) {
+            $archiveInfo = Get-Item $archiveName
+            $sizeMB = [math]::Round($archiveInfo.Length / 1MB, 2)
+            Write-Host "✓ Archive created: $archiveName ($sizeMB MB)"
+          }
+          
+          echo "archive_name=$archiveName" >> $env:GITHUB_OUTPUT
+        shell: pwsh
+        id: archive
+
+      - name: Upload Windows release assets
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            file-watcher.exe
+            ${{ steps.archive.outputs.archive_name }}
+          tag_name: ${{ github.event.release.tag_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-linux:
+    name: Build Linux Application
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxxf86vm-dev libxext-dev
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Build Linux application
+        env:
+          CGO_ENABLED: 1
+        run: |
+          echo "Building Linux application..."
+          echo "Go version: $(go version)"
+          echo "CGO_ENABLED: $CGO_ENABLED"
+          
+          go build -ldflags="-s -w" -o file-watcher-linux-amd64
+          
+          if [ -f file-watcher-linux-amd64 ]; then
+            SIZE=$(stat -c%s file-watcher-linux-amd64)
+            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            echo "✓ Build successful! File size: ${SIZE_MB} MB"
+          else
+            echo "✗ Build failed: file-watcher-linux-amd64 not found"
+            exit 1
+          fi
+
+      - name: Get release version
+        id: get_version
+        run: |
+          VERSION="${{ github.event.release.tag_name }}"
+          if [[ $VERSION == v* ]]; then
+            VERSION=${VERSION#v}
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Create Linux release archive
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          ARCHIVE_NAME="file-watcher-linux-amd64-v${VERSION}.tar.gz"
+          
+          tar -czf $ARCHIVE_NAME file-watcher-linux-amd64
+          
+          if [ -f $ARCHIVE_NAME ]; then
+            SIZE=$(stat -c%s $ARCHIVE_NAME)
+            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            echo "✓ Archive created: $ARCHIVE_NAME (${SIZE_MB} MB)"
+          fi
+          
+          echo "archive_name=$ARCHIVE_NAME" >> $GITHUB_OUTPUT
+        id: archive
+
+      - name: Upload Linux release assets
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            file-watcher-linux-amd64
+            ${{ steps.archive.outputs.archive_name }}
+          tag_name: ${{ github.event.release.tag_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-macos:
+    name: Build macOS Application
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Build macOS application (Intel)
+        env:
+          CGO_ENABLED: 1
+          GOOS: darwin
+          GOARCH: amd64
+        run: |
+          echo "Building macOS Intel application..."
+          echo "Go version: $(go version)"
+          
+          go build -ldflags="-s -w" -o file-watcher-darwin-amd64
+          
+          if [ -f file-watcher-darwin-amd64 ]; then
+            SIZE=$(stat -f%z file-watcher-darwin-amd64)
+            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            echo "✓ Build successful! File size: ${SIZE_MB} MB"
+          else
+            echo "✗ Build failed: file-watcher-darwin-amd64 not found"
+            exit 1
+          fi
+
+      - name: Build macOS application (Apple Silicon)
+        env:
+          CGO_ENABLED: 1
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          echo "Building macOS Apple Silicon application..."
+          echo "Go version: $(go version)"
+          
+          go build -ldflags="-s -w" -o file-watcher-darwin-arm64
+          
+          if [ -f file-watcher-darwin-arm64 ]; then
+            SIZE=$(stat -f%z file-watcher-darwin-arm64)
+            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            echo "✓ Build successful! File size: ${SIZE_MB} MB"
+          else
+            echo "✗ Build failed: file-watcher-darwin-arm64 not found"
+            exit 1
+          fi
+
+      - name: Get release version
+        id: get_version
+        run: |
+          VERSION="${{ github.event.release.tag_name }}"
+          if [[ $VERSION == v* ]]; then
+            VERSION=${VERSION#v}
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Create macOS release archives
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          
+          # Create Intel archive
+          tar -czf file-watcher-darwin-amd64-v${VERSION}.tar.gz file-watcher-darwin-amd64
+          
+          # Create Apple Silicon archive
+          tar -czf file-watcher-darwin-arm64-v${VERSION}.tar.gz file-watcher-darwin-arm64
+          
+          # Create universal archive (both architectures)
+          tar -czf file-watcher-darwin-universal-v${VERSION}.tar.gz file-watcher-darwin-amd64 file-watcher-darwin-arm64
+          
+          echo "✓ Archives created"
+        id: archive
+
+      - name: Upload macOS release assets
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            file-watcher-darwin-amd64
+            file-watcher-darwin-arm64
+            file-watcher-darwin-amd64-v${{ steps.get_version.outputs.version }}.tar.gz
+            file-watcher-darwin-arm64-v${{ steps.get_version.outputs.version }}.tar.gz
+            file-watcher-darwin-universal-v${{ steps.get_version.outputs.version }}.tar.gz
+          tag_name: ${{ github.event.release.tag_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

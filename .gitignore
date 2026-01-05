@@ -49,6 +49,9 @@ logs/
 *.log
 *.json
 
+# GitHub Actions artifacts (keep workflow files)
+!.github/workflows/
+
 # Build artifacts
 dist/
 build/
