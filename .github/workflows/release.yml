@@ -76,14 +76,61 @@ jobs:
         id: archive
 
       - name: Upload Windows release assets
-        uses: softprops/action-gh-release@v1
-        with:
-          files: |
-            file-watcher.exe
-            ${{ steps.archive.outputs.archive_name }}
-          tag_name: ${{ github.event.release.tag_name }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ steps.get_version.outputs.version }}"
+          $releaseId = "${{ github.event.release.id }}"
+          $token = "${{ secrets.GITHUB_TOKEN }}"
+          $repo = "${{ github.repository }}"
+          $baseUrl = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
+          
+          # Function to upload file using GitHub API
+          function Upload-Asset {
+            param(
+              [string]$FilePath,
+              [string]$FileName,
+              [string]$ContentType
+            )
+            
+            if (-not (Test-Path $FilePath)) {
+              Write-Error "File not found: $FilePath"
+              exit 1
+            }
+            
+            $uploadUrl = "$baseUrl?name=$FileName"
+            $headers = @{
+              "Authorization" = "Bearer $token"
+              "Content-Type" = $ContentType
+            }
+            
+            try {
+              $fileContent = [System.IO.File]::ReadAllBytes($FilePath)
+              $response = Invoke-RestMethod -Uri $uploadUrl -Method Post -Headers $headers -Body $fileContent
+              Write-Host "✓ Successfully uploaded: $FileName ($([math]::Round($fileContent.Length / 1KB, 2)) KB)"
+              return $response
+            } catch {
+              Write-Error "✗ Failed to upload $FileName : $($_.Exception.Message)"
+              if ($_.ErrorDetails.Message) {
+                Write-Error "Details: $($_.ErrorDetails.Message)"
+              }
+              throw
+            }
+          }
+          
+          # Upload ZIP archive
+          $archiveName = "${{ steps.archive.outputs.archive_name }}"
+          if ([string]::IsNullOrEmpty($archiveName)) {
+            Write-Error "Archive name not found in step outputs"
+            exit 1
+          }
+          Write-Host "Uploading ZIP archive: $archiveName..."
+          Upload-Asset -FilePath $archiveName -FileName $archiveName -ContentType "application/zip"
+          
+          # Upload EXE file with versioned name
+          Write-Host "Uploading EXE file..."
+          Upload-Asset -FilePath "file-watcher.exe" -FileName "file-watcher-v$version.exe" -ContentType "application/octet-stream"
+          
+          Write-Host "`n✓ All Windows assets uploaded successfully!"
+        shell: pwsh
 
   build-linux:
     name: Build Linux Application
@@ -101,7 +148,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxxf86vm-dev libxext-dev
+          sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxxf86vm-dev libxext-dev bc
 
       - name: Download dependencies
         run: go mod download
@@ -118,7 +165,11 @@ jobs:
           
           if [ -f file-watcher-linux-amd64 ]; then
             SIZE=$(stat -c%s file-watcher-linux-amd64)
-            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            if command -v bc &> /dev/null; then
+              SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            else
+              SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $SIZE / 1024 / 1024}")
+            fi
             echo "✓ Build successful! File size: ${SIZE_MB} MB"
           else
             echo "✗ Build failed: file-watcher-linux-amd64 not found"
@@ -143,22 +194,83 @@ jobs:
           
           if [ -f $ARCHIVE_NAME ]; then
             SIZE=$(stat -c%s $ARCHIVE_NAME)
-            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            if command -v bc &> /dev/null; then
+              SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            else
+              SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $SIZE / 1024 / 1024}")
+            fi
             echo "✓ Archive created: $ARCHIVE_NAME (${SIZE_MB} MB)"
+          else
+            echo "✗ Error: Archive was not created: $ARCHIVE_NAME"
+            exit 1
           fi
           
           echo "archive_name=$ARCHIVE_NAME" >> $GITHUB_OUTPUT
         id: archive
 
       - name: Upload Linux release assets
-        uses: softprops/action-gh-release@v1
-        with:
-          files: |
-            file-watcher-linux-amd64
-            ${{ steps.archive.outputs.archive_name }}
-          tag_name: ${{ github.event.release.tag_name }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          RELEASE_ID="${{ github.event.release.id }}"
+          TOKEN="${{ secrets.GITHUB_TOKEN }}"
+          REPO="${{ github.repository }}"
+          BASE_URL="https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets"
+          
+          # Function to upload file using GitHub API
+          upload_asset() {
+            local file_path="$1"
+            local file_name="$2"
+            local content_type="$3"
+            
+            if [ ! -f "$file_path" ]; then
+              echo "✗ File not found: $file_path"
+              exit 1
+            fi
+            
+            local upload_url="${BASE_URL}?name=${file_name}"
+            local file_size=$(stat -c%s "$file_path")
+            if command -v bc &> /dev/null; then
+              local file_size_kb=$(echo "scale=2; $file_size / 1024" | bc)
+            else
+              local file_size_kb=$(awk "BEGIN {printf \"%.2f\", $file_size / 1024}")
+            fi
+            
+            echo "Uploading: $file_name ($file_size_kb KB)..."
+            
+            response=$(curl -s -w "\n%{http_code}" \
+              -X POST \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Content-Type: $content_type" \
+              --data-binary "@$file_path" \
+              "$upload_url")
+            
+            http_code=$(echo "$response" | tail -n1)
+            body=$(echo "$response" | sed '$d')
+            
+            if [ "$http_code" -eq 201 ]; then
+              echo "✓ Successfully uploaded: $file_name"
+            else
+              echo "✗ Failed to upload $file_name (HTTP $http_code)"
+              echo "Response: $body"
+              exit 1
+            fi
+          }
+          
+          # Upload TAR.GZ archive
+          ARCHIVE_NAME="${{ steps.archive.outputs.archive_name }}"
+          if [ -z "$ARCHIVE_NAME" ]; then
+            echo "✗ Error: Archive name not found in step outputs"
+            exit 1
+          fi
+          echo "Uploading TAR.GZ archive: $ARCHIVE_NAME..."
+          upload_asset "$ARCHIVE_NAME" "$ARCHIVE_NAME" "application/gzip"
+          
+          # Upload executable file with versioned name
+          echo "Uploading executable file..."
+          upload_asset "file-watcher-linux-amd64" "file-watcher-linux-amd64-v${VERSION}" "application/octet-stream"
+          
+          echo ""
+          echo "✓ All Linux assets uploaded successfully!"
 
   build-macos:
     name: Build macOS Application
@@ -189,7 +301,11 @@ jobs:
           
           if [ -f file-watcher-darwin-amd64 ]; then
             SIZE=$(stat -f%z file-watcher-darwin-amd64)
-            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            if command -v bc &> /dev/null; then
+              SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            else
+              SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $SIZE / 1024 / 1024}")
+            fi
             echo "✓ Build successful! File size: ${SIZE_MB} MB"
           else
             echo "✗ Build failed: file-watcher-darwin-amd64 not found"
@@ -209,7 +325,11 @@ jobs:
           
           if [ -f file-watcher-darwin-arm64 ]; then
             SIZE=$(stat -f%z file-watcher-darwin-arm64)
-            SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            if command -v bc &> /dev/null; then
+              SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
+            else
+              SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $SIZE / 1024 / 1024}")
+            fi
             echo "✓ Build successful! File size: ${SIZE_MB} MB"
           else
             echo "✗ Build failed: file-watcher-darwin-arm64 not found"
@@ -239,18 +359,83 @@ jobs:
           tar -czf file-watcher-darwin-universal-v${VERSION}.tar.gz file-watcher-darwin-amd64 file-watcher-darwin-arm64
           
           echo "✓ Archives created"
-        id: archive
+          
+          # Verify all archives were created
+          if [ ! -f "file-watcher-darwin-amd64-v${VERSION}.tar.gz" ] || \
+             [ ! -f "file-watcher-darwin-arm64-v${VERSION}.tar.gz" ] || \
+             [ ! -f "file-watcher-darwin-universal-v${VERSION}.tar.gz" ]; then
+            echo "✗ Error: Some archives were not created"
+            exit 1
+          fi
 
       - name: Upload macOS release assets
-        uses: softprops/action-gh-release@v1
-        with:
-          files: |
-            file-watcher-darwin-amd64
-            file-watcher-darwin-arm64
-            file-watcher-darwin-amd64-v${{ steps.get_version.outputs.version }}.tar.gz
-            file-watcher-darwin-arm64-v${{ steps.get_version.outputs.version }}.tar.gz
-            file-watcher-darwin-universal-v${{ steps.get_version.outputs.version }}.tar.gz
-          tag_name: ${{ github.event.release.tag_name }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          RELEASE_ID="${{ github.event.release.id }}"
+          TOKEN="${{ secrets.GITHUB_TOKEN }}"
+          REPO="${{ github.repository }}"
+          BASE_URL="https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets"
+          
+          # Function to upload file using GitHub API
+          upload_asset() {
+            local file_path="$1"
+            local file_name="$2"
+            local content_type="$3"
+            
+            if [ ! -f "$file_path" ]; then
+              echo "✗ File not found: $file_path"
+              exit 1
+            fi
+            
+            local upload_url="${BASE_URL}?name=${file_name}"
+            local file_size=$(stat -f%z "$file_path")
+            if command -v bc &> /dev/null; then
+              local file_size_kb=$(echo "scale=2; $file_size / 1024" | bc)
+            else
+              local file_size_kb=$(awk "BEGIN {printf \"%.2f\", $file_size / 1024}")
+            fi
+            
+            echo "Uploading: $file_name ($file_size_kb KB)..."
+            
+            response=$(curl -s -w "\n%{http_code}" \
+              -X POST \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Content-Type: $content_type" \
+              --data-binary "@$file_path" \
+              "$upload_url")
+            
+            http_code=$(echo "$response" | tail -n1)
+            body=$(echo "$response" | sed '$d')
+            
+            if [ "$http_code" -eq 201 ]; then
+              echo "✓ Successfully uploaded: $file_name"
+            else
+              echo "✗ Failed to upload $file_name (HTTP $http_code)"
+              echo "Response: $body"
+              exit 1
+            fi
+          }
+          
+          # Upload Intel executable
+          echo "Uploading Intel executable..."
+          upload_asset "file-watcher-darwin-amd64" "file-watcher-darwin-amd64-v${VERSION}" "application/octet-stream"
+          
+          # Upload Apple Silicon executable
+          echo "Uploading Apple Silicon executable..."
+          upload_asset "file-watcher-darwin-arm64" "file-watcher-darwin-arm64-v${VERSION}" "application/octet-stream"
+          
+          # Upload Intel archive
+          echo "Uploading Intel archive..."
+          upload_asset "file-watcher-darwin-amd64-v${VERSION}.tar.gz" "file-watcher-darwin-amd64-v${VERSION}.tar.gz" "application/gzip"
+          
+          # Upload Apple Silicon archive
+          echo "Uploading Apple Silicon archive..."
+          upload_asset "file-watcher-darwin-arm64-v${VERSION}.tar.gz" "file-watcher-darwin-arm64-v${VERSION}.tar.gz" "application/gzip"
+          
+          # Upload Universal archive
+          echo "Uploading Universal archive..."
+          upload_asset "file-watcher-darwin-universal-v${VERSION}.tar.gz" "file-watcher-darwin-universal-v${VERSION}.tar.gz" "application/gzip"
+          
+          echo ""
+          echo "✓ All macOS assets uploaded successfully!"
 
