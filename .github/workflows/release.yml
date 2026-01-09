@@ -8,6 +8,8 @@ jobs:
   build-windows:
     name: Build Windows Application
     runs-on: windows-latest
+    permissions:
+      contents: write
     
     steps:
       - name: Checkout code
@@ -81,7 +83,20 @@ jobs:
           $releaseId = "${{ github.event.release.id }}"
           $token = "${{ secrets.GITHUB_TOKEN }}"
           $repo = "${{ github.repository }}"
+          
+          # Validate variables
+          if ([string]::IsNullOrEmpty($releaseId)) {
+            Write-Error "Release ID is empty"
+            exit 1
+          }
+          if ([string]::IsNullOrEmpty($repo)) {
+            Write-Error "Repository name is empty"
+            exit 1
+          }
+          
+          # Build base URL
           $baseUrl = "https://uploads.github.com/repos/$repo/releases/$releaseId/assets"
+          Write-Host "Base URL: $baseUrl" -ForegroundColor Gray
           
           # Function to upload file using GitHub API
           function Upload-Asset {
@@ -96,9 +111,27 @@ jobs:
               exit 1
             }
             
-            $uploadUrl = "$baseUrl?name=$FileName"
+            # URL encode the file name using PowerShell native method
+            $encodedFileName = [Uri]::EscapeDataString($FileName)
+            
+            # Build URL using string concatenation to avoid interpolation issues
+            $uploadUrl = $baseUrl + "?name=" + $encodedFileName
+            
+            # Validate URL before use
+            try {
+              $uri = [Uri]::new($uploadUrl)
+              Write-Host "Upload URL: $uploadUrl" -ForegroundColor Gray
+            } catch {
+              Write-Error "Invalid URL format: $uploadUrl"
+              Write-Error "Base URL: $baseUrl"
+              Write-Error "Encoded file name: $encodedFileName"
+              Write-Error "Original file name: $FileName"
+              exit 1
+            }
+            
             $headers = @{
               "Authorization" = "Bearer $token"
+              "Accept" = "application/vnd.github.v3+json"
               "Content-Type" = $ContentType
             }
             
@@ -135,6 +168,8 @@ jobs:
   build-linux:
     name: Build Linux Application
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     
     steps:
       - name: Checkout code
@@ -240,6 +275,7 @@ jobs:
             response=$(curl -s -w "\n%{http_code}" \
               -X POST \
               -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github.v3+json" \
               -H "Content-Type: $content_type" \
               --data-binary "@$file_path" \
               "$upload_url")
@@ -252,6 +288,13 @@ jobs:
             else
               echo "✗ Failed to upload $file_name (HTTP $http_code)"
               echo "Response: $body"
+              if [ "$http_code" -eq 403 ]; then
+                echo ""
+                echo "Error: Permission denied. Please check:"
+                echo "  1. Repository settings > Actions > General > Workflow permissions"
+                echo "  2. Ensure 'Read and write permissions' is enabled"
+                echo "  3. Or add 'permissions: contents: write' to the job"
+              fi
               exit 1
             fi
           }
@@ -275,6 +318,8 @@ jobs:
   build-macos:
     name: Build macOS Application
     runs-on: macos-latest
+    permissions:
+      contents: write
     
     steps:
       - name: Checkout code
@@ -400,6 +445,7 @@ jobs:
             response=$(curl -s -w "\n%{http_code}" \
               -X POST \
               -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github.v3+json" \
               -H "Content-Type: $content_type" \
               --data-binary "@$file_path" \
               "$upload_url")
@@ -412,6 +458,13 @@ jobs:
             else
               echo "✗ Failed to upload $file_name (HTTP $http_code)"
               echo "Response: $body"
+              if [ "$http_code" -eq 403 ]; then
+                echo ""
+                echo "Error: Permission denied. Please check:"
+                echo "  1. Repository settings > Actions > General > Workflow permissions"
+                echo "  2. Ensure 'Read and write permissions' is enabled"
+                echo "  3. Or add 'permissions: contents: write' to the job"
+              fi
               exit 1
             fi
           }
