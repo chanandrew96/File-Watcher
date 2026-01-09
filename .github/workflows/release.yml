@@ -37,6 +37,8 @@ jobs:
           Write-Host "Go version: $(go version)"
           Write-Host "CGO_ENABLED: $env:CGO_ENABLED"
           
+          # Build with windowsgui to hide console window (GUI application)
+          # Errors will be shown via Windows message box if GUI fails to start
           go build -ldflags="-H windowsgui -s -w" -o file-watcher.exe
           
           if (Test-Path file-watcher.exe) {

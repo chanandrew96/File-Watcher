@@ -39,10 +39,16 @@ type GUI struct {
 }
 
 // NewGUI creates and initializes the GUI
-func NewGUI(config *Config, watcherManager *WatcherManager, logger *Logger) *GUI {
+func NewGUI(config *Config, watcherManager *WatcherManager, logger *Logger) (*GUI, error) {
 	myApp := app.NewWithID("com.filewatcher.app")
 	window := myApp.NewWindow("File Watcher")
 	window.Resize(fyne.NewSize(1000, 700))
+	
+	// Center window on screen to ensure it's visible
+	window.CenterOnScreen()
+	
+	// Center window on screen
+	window.CenterOnScreen()
 
 	gui := &GUI{
 		app:            myApp,
@@ -50,14 +56,19 @@ func NewGUI(config *Config, watcherManager *WatcherManager, logger *Logger) *GUI
 		config:         config,
 		watcherManager: watcherManager,
 		logger:         logger,
+		selectedRow:    -1,
 	}
 
-	gui.buildUI()
-	return gui
+	// Build UI - this may fail, so we catch errors
+	if err := gui.buildUI(); err != nil {
+		return nil, fmt.Errorf("failed to build UI: %w", err)
+	}
+
+	return gui, nil
 }
 
 // buildUI constructs the user interface
-func (g *GUI) buildUI() {
+func (g *GUI) buildUI() error {
 	// Directory management section
 	dirLabel := widget.NewLabel("Monitored Directories:")
 	g.dirTable = widget.NewTable(
@@ -208,6 +219,8 @@ func (g *GUI) buildUI() {
 			g.refreshLogViewer()
 		}
 	}()
+	
+	return nil
 }
 
 // showAddDirectoryDialog shows dialog to add a new directory

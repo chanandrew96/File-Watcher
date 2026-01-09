@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 )
 
@@ -11,14 +12,14 @@ func main() {
 	// Load configuration
 	config, err := LoadConfig()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
+		showError("Failed to load config", err)
 		os.Exit(1)
 	}
 
 	// Create logger
 	logger, err := NewLogger(config.GetLogDir(), config.GetLogFormat())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to create logger: %v\n", err)
+		showError("Failed to create logger", err)
 		os.Exit(1)
 	}
 	defer logger.Stop()
@@ -26,15 +27,19 @@ func main() {
 	// Create watcher manager
 	watcherManager := NewWatcherManager(config, logger)
 
-	// Start watching
+	// Start watching (non-blocking - continue even if some watchers fail)
 	if err := watcherManager.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to start watchers: %v\n", err)
-		os.Exit(1)
+		// Log warning but continue - user can add directories via GUI
+		logger.LogError(fmt.Sprintf("Warning: Some watchers failed to start: %v", err))
 	}
 	defer watcherManager.Stop()
 
 	// Create and run GUI
-	gui := NewGUI(config, watcherManager, logger)
+	gui, err := NewGUI(config, watcherManager, logger)
+	if err != nil {
+		showError("Failed to create GUI", err)
+		os.Exit(1)
+	}
 	defer gui.Stop()
 
 	// Handle graceful shutdown
@@ -43,7 +48,6 @@ func main() {
 
 	go func() {
 		<-sigChan
-		fmt.Println("\nShutting down...")
 		watcherManager.Stop()
 		logger.Stop()
 		gui.Stop()
@@ -53,3 +57,17 @@ func main() {
 	// Run GUI (blocking)
 	gui.Run()
 }
+
+// showError displays error message to user
+func showError(title string, err error) {
+	errorMsg := fmt.Sprintf("%s: %v", title, err)
+	fmt.Fprintf(os.Stderr, "%s\n", errorMsg)
+	
+	// Try to show message box on Windows if possible
+	// This helps when console is hidden (windowsgui flag)
+	if runtime.GOOS == "windows" {
+		// Use Windows API to show message box
+		_ = showWindowsMessageBox(errorMsg)
+	}
+}
+
